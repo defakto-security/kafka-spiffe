@@ -12,7 +12,6 @@ import java.util.Map;
 import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLSession;
 import org.apache.kafka.common.Configurable;
-import org.apache.kafka.common.config.SslConfigs;
 import org.apache.kafka.common.security.auth.AuthenticationContext;
 import org.apache.kafka.common.security.auth.KafkaPrincipal;
 import org.apache.kafka.common.security.auth.KafkaPrincipalBuilder;
@@ -39,16 +38,19 @@ public final class SpiffeKafkaPrincipalBuilder
 
   private static final String SPIFFE_SCHEME = "spiffe";
   private static final int SAN_URI = 6; // GeneralName uniformResourceIdentifier
+  // These live in the broker module, which the plugins do not compile against.
+  private static final String MAPPING_RULES_CONFIG = "ssl.principal.mapping.rules";
+  private static final String DEFAULT_MAPPING_RULES = "DEFAULT";
 
   // Kafka's default builder: handles non-SPIFFE certificates, other listeners and (de)serialization.
-  private DefaultKafkaPrincipalBuilder fallback = newFallback(SslConfigs.DEFAULT_SSL_PRINCIPAL_MAPPING_RULES);
+  private DefaultKafkaPrincipalBuilder fallback = newFallback(DEFAULT_MAPPING_RULES);
 
   public SpiffeKafkaPrincipalBuilder() {}
 
   @Override
   public void configure(Map<String, ?> configs) {
-    Object rules = configs.get(SslConfigs.SSL_PRINCIPAL_MAPPING_RULES_CONFIG);
-    fallback = newFallback(rules == null ? SslConfigs.DEFAULT_SSL_PRINCIPAL_MAPPING_RULES : rules.toString());
+    Object rules = configs.get(MAPPING_RULES_CONFIG);
+    fallback = newFallback(rules == null ? DEFAULT_MAPPING_RULES : rules.toString());
   }
 
   private static DefaultKafkaPrincipalBuilder newFallback(String mappingRules) {

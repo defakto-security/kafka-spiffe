@@ -26,7 +26,6 @@
     <kafka.version>4.4.0</kafka.version>
     <java-spiffe.version>0.8.12</java-spiffe.version>
     <junit.version>5.10.2</junit.version>
-    <mockito.version>5.11.0</mockito.version>
   </properties>
 
   <dependencies>
@@ -67,10 +66,11 @@
       <version>${junit.version}</version>
       <scope>test</scope>
     </dependency>
+    <!-- Makes real certificates with the URI SANs the tests need. -->
     <dependency>
-      <groupId>org.mockito</groupId>
-      <artifactId>mockito-core</artifactId>
-      <version>${mockito.version}</version>
+      <groupId>org.bouncycastle</groupId>
+      <artifactId>bcpkix-jdk18on</artifactId>
+      <version>1.78.1</version>
       <scope>test</scope>
     </dependency>
   </dependencies>

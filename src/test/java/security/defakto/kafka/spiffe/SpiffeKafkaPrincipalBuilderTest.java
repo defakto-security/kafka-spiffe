@@ -3,21 +3,26 @@ package security.defakto.kafka.spiffe;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
+import java.math.BigInteger;
+import java.lang.reflect.Proxy;
 import java.net.InetAddress;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
-import java.util.Arrays;
-import java.util.Collection;
-import java.util.Collections;
-import java.util.List;
+import java.util.Date;
 import javax.net.ssl.SSLSession;
 import javax.security.auth.x500.X500Principal;
 import org.apache.kafka.common.security.auth.KafkaPrincipal;
 import org.apache.kafka.common.security.auth.PlaintextAuthenticationContext;
 import org.apache.kafka.common.security.auth.SslAuthenticationContext;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.GeneralName;
+import org.bouncycastle.asn1.x509.GeneralNames;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.junit.jupiter.api.Test;
 
 class SpiffeKafkaPrincipalBuilderTest {
@@ -26,21 +31,55 @@ class SpiffeKafkaPrincipalBuilderTest {
 
   private final SpiffeKafkaPrincipalBuilder builder = new SpiffeKafkaPrincipalBuilder();
 
-  private static List<?> uri(String value) {
-    return Arrays.asList(6, value);
+  private static GeneralName uri(String value) {
+    return new GeneralName(GeneralName.uniformResourceIdentifier, value);
   }
 
-  private static List<?> dns(String value) {
-    return Arrays.asList(2, value);
+  private static GeneralName dns(String value) {
+    return new GeneralName(GeneralName.dNSName, value);
   }
 
-  private KafkaPrincipal build(String dn, List<?>... sans) throws Exception {
-    X509Certificate cert = mock(X509Certificate.class);
-    Collection<List<?>> list = sans.length == 0 ? null : Arrays.asList(sans);
-    when(cert.getSubjectAlternativeNames()).thenReturn(list);
-    SSLSession session = mock(SSLSession.class);
-    when(session.getPeerCertificates()).thenReturn(new Certificate[] {cert});
-    when(session.getPeerPrincipal()).thenReturn(new X500Principal(dn));
+  private static X509Certificate cert(String dn, GeneralName... sans) throws Exception {
+    KeyPairGenerator gen = KeyPairGenerator.getInstance("EC");
+    gen.initialize(256);
+    KeyPair keys = gen.generateKeyPair();
+    Date now = new Date();
+    JcaX509v3CertificateBuilder b =
+        new JcaX509v3CertificateBuilder(
+            new X500Principal(dn),
+            BigInteger.ONE,
+            now,
+            new Date(now.getTime() + 3600_000),
+            new X500Principal(dn),
+            keys.getPublic());
+    if (sans.length > 0) {
+      b.addExtension(Extension.subjectAlternativeName, false, new GeneralNames(sans));
+    }
+    return new JcaX509CertificateConverter()
+        .getCertificate(b.build(new JcaContentSignerBuilder("SHA256withECDSA").build(keys.getPrivate())));
+  }
+
+  /** A session that only knows its peer, which is all the builder asks. */
+  private static SSLSession session(X509Certificate cert, X500Principal peer) {
+    return (SSLSession)
+        Proxy.newProxyInstance(
+            SSLSession.class.getClassLoader(),
+            new Class<?>[] {SSLSession.class},
+            (proxy, method, args) -> {
+              switch (method.getName()) {
+                case "getPeerCertificates":
+                  return new Certificate[] {cert};
+                case "getPeerPrincipal":
+                  return peer;
+                default:
+                  throw new UnsupportedOperationException(method.getName());
+              }
+            });
+  }
+
+  private KafkaPrincipal build(String dn, GeneralName... sans) throws Exception {
+    X509Certificate cert = cert(dn, sans);
+    SSLSession session = session(cert, new X500Principal(dn));
     return builder.build(new SslAuthenticationContext(session, InetAddress.getLoopbackAddress(), "SSL"));
   }
 
@@ -105,8 +144,6 @@ class SpiffeKafkaPrincipalBuilderTest {
 
   @Test
   void parsesNoSans() throws Exception {
-    X509Certificate cert = mock(X509Certificate.class);
-    when(cert.getSubjectAlternativeNames()).thenReturn(Collections.emptyList());
-    assertTrue(SpiffeKafkaPrincipalBuilder.spiffeUriSans(cert).isEmpty());
+    assertTrue(SpiffeKafkaPrincipalBuilder.spiffeUriSans(cert("CN=x")).isEmpty());
   }
 }
