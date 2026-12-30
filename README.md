@@ -41,7 +41,6 @@ spec:
           sasl: false
           listenerConfig:
             ssl.engine.factory.class: security.defakto.kafka.spiffe.SpiffeSslEngineFactory
-            ssl.spiffe.socket.path: unix:///spirl-agent-socket/agent.sock
     template:
       pod:
         volumes:
@@ -50,6 +49,9 @@ spec:
               driver: csi.spiffe.io
               readOnly: true
       kafkaContainer:
+        env:
+          - name: SPIFFE_ENDPOINT_SOCKET
+            value: unix:///spirl-agent-socket/agent.sock
         volumeMounts:
           - name: spirl-agent-socket
             mountPath: /spirl-agent-socket
@@ -61,12 +63,19 @@ The factory always requires a client certificate, so `ssl.client.auth` is not ne
 
 The broker certificate has a SPIFFE ID and no DNS name. A client must check the broker by SPIFFE ID, not by host name.
 
+## Limits
+
+- Strimzi allows a custom principal builder only when no listener uses OAuth.
+- Kafka checks a certificate at the handshake only. A client that loses its SVID keeps its open connection until it ends.
+- Not yet run against a real Workload API agent or a Strimzi cluster. The tests run real TLS handshakes with a fake agent.
+
 ## Settings
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `spiffe.principal.listeners` | none | Comma-separated listener names that read a SPIFFE ID. Required. With none, nobody gets a SPIFFE principal. |
-| `ssl.spiffe.socket.path` | `SPIFFE_ENDPOINT_SOCKET` | Workload API address |
+| `SPIFFE_ENDPOINT_SOCKET` (environment) | none | Workload API address. The way to set it. |
+| `ssl.spiffe.socket.path` | `SPIFFE_ENDPOINT_SOCKET` | Same, as a listener setting. Kafka hands every listener's settings to every factory, so two listeners with different values are refused. |
 | `ssl.spiffe.init.timeout.ms` | `60000` | How long the broker waits for its first certificate before it fails to start |
 | `ssl.principal.mapping.rules` | `DEFAULT` | Used only for certificates without a SPIFFE ID |
 

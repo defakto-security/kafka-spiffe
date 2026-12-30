@@ -17,6 +17,7 @@ import java.security.KeyPairGenerator;
 import java.security.PublicKey;
 import java.security.cert.X509Certificate;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.net.ssl.SSLContext;
@@ -119,7 +120,8 @@ class SpiffeSslEngineFactoryHandshakeTest {
 
   private static SpiffeSslEngineFactory factory(X509Source source) {
     SpiffeSslEngineFactory f = new SpiffeSslEngineFactory(configs -> source);
-    f.configure(Map.of());
+    // What Kafka passes by default: protocols as a list, and an empty list for cipher suites.
+    f.configure(Map.of("ssl.enabled.protocols", List.of("TLSv1.2", "TLSv1.3"), "ssl.cipher.suites", List.of()));
     return f;
   }
 

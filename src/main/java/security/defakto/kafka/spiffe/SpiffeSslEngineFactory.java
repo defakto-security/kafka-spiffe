@@ -62,11 +62,11 @@ public final class SpiffeSslEngineFactory implements SslEngineFactory {
   }
 
   private static X509Source workloadApiSource(Map<String, ?> configs) {
-    String timeout = stringOrNull(configs.get(INIT_TIMEOUT_CONFIG));
+    String timeout = setting(configs, INIT_TIMEOUT_CONFIG);
     try {
       return DefaultX509Source.newSource(
           DefaultX509Source.X509SourceOptions.builder()
-              .spiffeSocketPath(stringOrNull(configs.get(SOCKET_PATH_CONFIG)))
+              .spiffeSocketPath(setting(configs, SOCKET_PATH_CONFIG))
               .initTimeout(Duration.ofMillis(timeout == null ? DEFAULT_INIT_TIMEOUT_MS : Long.parseLong(timeout)))
               .build());
     } catch (Exception e) {
@@ -76,9 +76,9 @@ public final class SpiffeSslEngineFactory implements SslEngineFactory {
 
   @Override
   public void configure(Map<String, ?> configs) {
-    socketPath = stringOrNull(configs.get(SOCKET_PATH_CONFIG));
-    protocols = splitOrNull(configs.get(SslConfigs.SSL_ENABLED_PROTOCOLS_CONFIG));
-    cipherSuites = splitOrNull(configs.get(SslConfigs.SSL_CIPHER_SUITES_CONFIG));
+    socketPath = setting(configs, SOCKET_PATH_CONFIG);
+    protocols = listOrNull(configs.get(SslConfigs.SSL_ENABLED_PROTOCOLS_CONFIG));
+    cipherSuites = listOrNull(configs.get(SslConfigs.SSL_CIPHER_SUITES_CONFIG));
     source = sourceFactory.apply(configs);
     try {
       // "TLS" lets the enabled-protocols setting choose the versions. java-spiffe defaults to
@@ -91,6 +91,11 @@ public final class SpiffeSslEngineFactory implements SslEngineFactory {
                   .acceptAnySpiffeId()
                   .build());
     } catch (Exception e) {
+      try {
+        source.close();
+      } catch (IOException closeFailure) {
+        e.addSuppressed(closeFailure);
+      }
       throw new IllegalStateException("cannot build the SPIFFE TLS context", e);
     }
     log.info("SPIFFE SSL engine factory ready, socket {}", socketPath == null ? "from SPIFFE_ENDPOINT_SOCKET" : socketPath);
@@ -125,7 +130,7 @@ public final class SpiffeSslEngineFactory implements SslEngineFactory {
   /** The source follows rotation by itself. Rebuild only when the socket address changes. */
   @Override
   public boolean shouldBeRebuilt(Map<String, Object> nextConfigs) {
-    return !Objects.equals(socketPath, stringOrNull(nextConfigs.get(SOCKET_PATH_CONFIG)));
+    return !Objects.equals(socketPath, setting(nextConfigs, SOCKET_PATH_CONFIG));
   }
 
   @Override
@@ -154,7 +159,36 @@ public final class SpiffeSslEngineFactory implements SslEngineFactory {
     return value == null || value.toString().isEmpty() ? null : value.toString();
   }
 
-  private static String[] splitOrNull(Object value) {
+  /**
+   * Reads a setting of this class. Kafka passes a key it does not know under its listener prefix,
+   * as {@code listener.name.<listener>.<key>}, and it hands every listener's keys to every factory.
+   * So take the plain key if it is set, otherwise the one prefixed value, and refuse a clash
+   * between listeners. {@code SPIFFE_ENDPOINT_SOCKET} avoids the question.
+   */
+  static String setting(Map<String, ?> configs, String key) {
+    String plain = stringOrNull(configs.get(key));
+    if (plain != null) {
+      return plain;
+    }
+    Set<String> found = new java.util.TreeSet<>();
+    for (Map.Entry<String, ?> e : configs.entrySet()) {
+      if (e.getKey().startsWith("listener.name.") && e.getKey().endsWith("." + key) && stringOrNull(e.getValue()) != null) {
+        found.add(e.getValue().toString());
+      }
+    }
+    if (found.size() > 1) {
+      throw new IllegalArgumentException(
+          key + " is set to different values on different listeners; set SPIFFE_ENDPOINT_SOCKET instead");
+    }
+    return found.isEmpty() ? null : found.iterator().next();
+  }
+
+  /** Kafka passes these as a list, and an empty list for "not set". Accept a comma-separated string too. */
+  private static String[] listOrNull(Object value) {
+    if (value instanceof java.util.Collection) {
+      String[] items = ((java.util.Collection<?>) value).stream().map(Object::toString).toArray(String[]::new);
+      return items.length == 0 ? null : items;
+    }
     String s = stringOrNull(value);
     return s == null ? null : s.split("\\s*,\\s*");
   }

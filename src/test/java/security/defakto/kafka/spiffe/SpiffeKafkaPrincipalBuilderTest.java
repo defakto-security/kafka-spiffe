@@ -2,6 +2,7 @@ package security.defakto.kafka.spiffe;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigInteger;
@@ -112,12 +113,12 @@ class SpiffeKafkaPrincipalBuilderTest {
   }
 
   @Test
-  void twoSpiffeIdsAreDenied() throws Exception {
-    assertEquals(KafkaPrincipal.ANONYMOUS, build("CN=x", uri(ID), uri("spiffe://other.example/a")));
+  void twoSpiffeIdsAreRefused() throws Exception {
+    assertThrows(IllegalArgumentException.class, () -> build("CN=x", uri(ID), uri("spiffe://other.example/a")));
   }
 
   @Test
-  void malformedSpiffeIdsAreDenied() throws Exception {
+  void malformedSpiffeIdsAreRefused() throws Exception {
     for (String bad :
         new String[] {
           "spiffe://corp.defakto.security", // a trust domain, not a workload
@@ -132,7 +133,7 @@ class SpiffeKafkaPrincipalBuilderTest {
           "SPIFFE://corp.defakto.security/a", // not the exact lower-case form
           "spiffe:/corp.defakto.security/a"
         }) {
-      assertEquals(KafkaPrincipal.ANONYMOUS, build("CN=x", uri(bad)), bad);
+      assertThrows(IllegalArgumentException.class, () -> build("CN=x", uri(bad)), bad);
     }
   }
 
@@ -154,6 +155,17 @@ class SpiffeKafkaPrincipalBuilderTest {
     SpiffeKafkaPrincipalBuilder b = new SpiffeKafkaPrincipalBuilder();
     b.configure(Map.of(SpiffeKafkaPrincipalBuilder.LISTENERS_CONFIG, "one, Spiffe-9093"));
     assertEquals(new KafkaPrincipal("User", ID), build(b, "SPIFFE-9093", "CN=x", uri(ID)));
+  }
+
+  @Test
+  void aMappingRuleCannotMakeASubjectLookLikeASpiffeId() throws Exception {
+    SpiffeKafkaPrincipalBuilder b = new SpiffeKafkaPrincipalBuilder();
+    b.configure(
+        Map.of(
+            SpiffeKafkaPrincipalBuilder.LISTENERS_CONFIG, "SSL",
+            "ssl.principal.mapping.rules", "RULE:^CN=(.*)$/$1/"));
+    assertThrows(IllegalArgumentException.class, () -> build(b, "SSL", "CN=spiffe://corp.defakto.security/ns/x"));
+    assertEquals(new KafkaPrincipal("User", "plain"), build(b, "SSL", "CN=plain"));
   }
 
   @Test

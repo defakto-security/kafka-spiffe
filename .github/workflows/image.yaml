@@ -58,12 +58,22 @@ jobs:
       - name: Test and package
         run: mvn -B verify
 
+      - name: Refuse to overwrite a published tag
+        if: github.ref_type == 'tag'
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then
+            echo "$IMAGE:$VERSION already exists. Use a new tag." >&2
+            exit 1
+          fi
+
       - name: Build and push image
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
         run: |
           docker buildx build \
-            --sbom=false --provenance=false \
+            --sbom=true --provenance=mode=max \
             --tag "$IMAGE:$VERSION" \
             --platform linux/amd64,linux/arm64 \
             --push .

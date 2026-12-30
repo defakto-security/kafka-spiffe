@@ -95,6 +95,23 @@
               <transformers>
                 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
               </transformers>
+              <!-- Kafka and Strimzi put every jar on one classpath. Move the general-purpose libraries
+                   java-spiffe brings, so a different version of them in the image cannot take their place.
+                   gRPC stays where it is: it holds native-library and service-loader names. -->
+              <relocations>
+                <relocation>
+                  <pattern>com.google</pattern>
+                  <shadedPattern>security.defakto.kafka.spiffe.shaded.com.google</shadedPattern>
+                </relocation>
+                <relocation>
+                  <pattern>com.nimbusds</pattern>
+                  <shadedPattern>security.defakto.kafka.spiffe.shaded.com.nimbusds</shadedPattern>
+                </relocation>
+                <relocation>
+                  <pattern>org.apache.commons</pattern>
+                  <shadedPattern>security.defakto.kafka.spiffe.shaded.org.apache.commons</shadedPattern>
+                </relocation>
+              </relocations>
               <filters>
                 <filter>
                   <artifact>*:*</artifact>

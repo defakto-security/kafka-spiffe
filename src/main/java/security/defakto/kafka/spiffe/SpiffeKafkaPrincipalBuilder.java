@@ -33,9 +33,9 @@ import org.slf4j.LoggerFactory;
  * default builder would give it (the subject DN). Strimzi depends on that for its own
  * inter-broker and operator certificates.
  *
- * <p>A certificate with more than one SPIFFE ID, or one that is not a valid SPIFFE ID, becomes
- * {@code User:ANONYMOUS}. No ACL names it, so it is denied. The SPIFFE spec allows one URI SAN
- * in an SVID.
+ * <p>A certificate with more than one SPIFFE ID, or one that is not a valid SPIFFE ID, is refused:
+ * {@code build} throws and Kafka closes the connection. The SPIFFE spec allows one URI SAN in an
+ * SVID.
  *
  * <p>This builder is set for the whole broker, but only listeners named in
  * {@code spiffe.principal.listeners} read a SPIFFE ID. Those are the listeners that use
@@ -85,36 +85,48 @@ public final class SpiffeKafkaPrincipalBuilder
     return new DefaultKafkaPrincipalBuilder(null, SslPrincipalMapper.fromRules(mappingRules));
   }
 
+  /**
+   * Kafka's default name for the client. A mapping rule could turn a subject into a string that
+   * looks like a SPIFFE ID, so a name that starts with {@code spiffe:} is refused here.
+   */
+  private KafkaPrincipal named(AuthenticationContext context) {
+    KafkaPrincipal principal = fallback.build(context);
+    if (principal.getName().regionMatches(true, 0, SPIFFE_SCHEME + ":", 0, SPIFFE_SCHEME.length() + 1)) {
+      throw new IllegalArgumentException("a client name from the subject must not look like a SPIFFE ID");
+    }
+    return principal;
+  }
+
   @Override
   public KafkaPrincipal build(AuthenticationContext context) {
     if (!(context instanceof SslAuthenticationContext)) {
-      return fallback.build(context);
+      return named(context);
     }
     SslAuthenticationContext ssl = (SslAuthenticationContext) context;
     if (!spiffeListeners.contains(ssl.listenerName().toUpperCase(Locale.ROOT))) {
-      return fallback.build(context);
+      return named(context);
     }
     SSLSession session = ssl.session();
     List<String> ids;
     try {
       Certificate[] chain = session.getPeerCertificates();
       if (chain == null || chain.length == 0 || !(chain[0] instanceof X509Certificate)) {
-        return fallback.build(context);
+        return named(context);
       }
       ids = spiffeUriSans((X509Certificate) chain[0]);
     } catch (SSLPeerUnverifiedException e) {
       // The handshake requires a client certificate, so this should not happen.
-      return fallback.build(context);
+      return named(context);
     } catch (CertificateParsingException e) {
-      log.warn("cannot read the subject alternative names of a client certificate, denying it", e);
-      return KafkaPrincipal.ANONYMOUS;
+      throw new IllegalArgumentException("cannot read the subject alternative names of the client certificate", e);
     }
     if (ids.isEmpty()) {
-      return fallback.build(context);
+      return named(context);
     }
     if (ids.size() > 1 || !isValidSpiffeId(ids.get(0))) {
-      log.warn("denying a client certificate with {} SPIFFE URI SANs, or one that is not a valid SPIFFE ID", ids.size());
-      return KafkaPrincipal.ANONYMOUS;
+      // Refuse the connection. User:ANONYMOUS is what plaintext clients get and can match wildcard ACLs.
+      throw new IllegalArgumentException(
+          "the client certificate has " + ids.size() + " SPIFFE URI SANs, or one that is not a valid SPIFFE ID");
     }
     return new KafkaPrincipal(KafkaPrincipal.USER_TYPE, ids.get(0));
   }
