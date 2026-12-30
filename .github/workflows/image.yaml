@@ -15,6 +15,11 @@ defaults:
 permissions:
   contents: read
 
+# Two runs for one tag must not publish at once. The second waits, then finds the tag taken.
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   IMAGE: ghcr.io/defakto-security/kafka-spiffe
 
@@ -63,10 +68,15 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
         run: |
-          if docker buildx imagetools inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then
+          # Only a "not found" answer means the tag is free. Any other failure stops the run.
+          if out=$(docker buildx imagetools inspect "$IMAGE:$VERSION" 2>&1); then
             echo "$IMAGE:$VERSION already exists. Use a new tag." >&2
             exit 1
           fi
+          case "$out" in
+            *"not found"*) ;;
+            *) echo "cannot tell if $IMAGE:$VERSION exists: $out" >&2; exit 1 ;;
+          esac
 
       - name: Build and push image
         env:

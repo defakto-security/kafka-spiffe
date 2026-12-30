@@ -18,6 +18,7 @@ import org.apache.kafka.common.security.auth.AuthenticationContext;
 import org.apache.kafka.common.security.auth.KafkaPrincipal;
 import org.apache.kafka.common.security.auth.KafkaPrincipalBuilder;
 import org.apache.kafka.common.security.auth.KafkaPrincipalSerde;
+import org.apache.kafka.common.security.auth.SaslAuthenticationContext;
 import org.apache.kafka.common.security.auth.SslAuthenticationContext;
 import org.apache.kafka.common.security.authenticator.DefaultKafkaPrincipalBuilder;
 import org.apache.kafka.common.security.ssl.SslPrincipalMapper;
@@ -90,6 +91,11 @@ public final class SpiffeKafkaPrincipalBuilder
    * looks like a SPIFFE ID, so a name that starts with {@code spiffe:} is refused here.
    */
   private KafkaPrincipal named(AuthenticationContext context) {
+    if (context instanceof SaslAuthenticationContext
+        && "GSSAPI".equals(((SaslAuthenticationContext) context).server().getMechanismName())) {
+      // Kafka's default builder needs a Kerberos name mapper this class does not build. Say so, not NPE.
+      throw new IllegalArgumentException("GSSAPI (Kerberos) is not supported with this principal builder");
+    }
     KafkaPrincipal principal = fallback.build(context);
     if (principal.getName().regionMatches(true, 0, SPIFFE_SCHEME + ":", 0, SPIFFE_SCHEME.length() + 1)) {
       throw new IllegalArgumentException("a client name from the subject must not look like a SPIFFE ID");

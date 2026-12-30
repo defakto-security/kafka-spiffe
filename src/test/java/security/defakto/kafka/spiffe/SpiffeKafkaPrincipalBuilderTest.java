@@ -15,9 +15,12 @@ import java.security.cert.X509Certificate;
 import java.util.Date;
 import java.util.Map;
 import javax.net.ssl.SSLSession;
+import javax.security.sasl.SaslServer;
 import javax.security.auth.x500.X500Principal;
 import org.apache.kafka.common.security.auth.KafkaPrincipal;
 import org.apache.kafka.common.security.auth.PlaintextAuthenticationContext;
+import org.apache.kafka.common.security.auth.SaslAuthenticationContext;
+import org.apache.kafka.common.security.auth.SecurityProtocol;
 import org.apache.kafka.common.security.auth.SslAuthenticationContext;
 import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.GeneralName;
@@ -166,6 +169,25 @@ class SpiffeKafkaPrincipalBuilderTest {
             "ssl.principal.mapping.rules", "RULE:^CN=(.*)$/$1/"));
     assertThrows(IllegalArgumentException.class, () -> build(b, "SSL", "CN=spiffe://corp.defakto.security/ns/x"));
     assertEquals(new KafkaPrincipal("User", "plain"), build(b, "SSL", "CN=plain"));
+  }
+
+  @Test
+  void gssapiIsRefusedWithAClearError() {
+    SaslServer server =
+        (SaslServer)
+            Proxy.newProxyInstance(
+                SaslServer.class.getClassLoader(),
+                new Class<?>[] {SaslServer.class},
+                (proxy, method, args) -> {
+                  if (method.getName().equals("getMechanismName")) {
+                    return "GSSAPI";
+                  }
+                  throw new UnsupportedOperationException(method.getName());
+                });
+    SaslAuthenticationContext context =
+        new SaslAuthenticationContext(server, SecurityProtocol.SASL_SSL, InetAddress.getLoopbackAddress(), "SASL");
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> builder.build(context));
+    assertTrue(e.getMessage().contains("GSSAPI"));
   }
 
   @Test

@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -16,16 +15,11 @@ class SpiffeSslEngineFactoryTest {
   private static final String KEY = SpiffeSslEngineFactory.SOCKET_PATH_CONFIG;
 
   @Test
-  void rebuildsOnlyWhenTheSocketChanges() {
+  void nothingIsRebuiltOrReconfigured() {
+    // Kafka never passes this class's own keys to a running factory, so claiming them would mislead.
     SpiffeSslEngineFactory f = new SpiffeSslEngineFactory();
-    // Not configured: no socket set, so an empty config is the same and a socket is a change.
-    assertFalse(f.shouldBeRebuilt(Collections.emptyMap()));
-    assertTrue(f.shouldBeRebuilt(Map.of(KEY, "unix:///x/agent.sock")));
-  }
-
-  @Test
-  void socketIsTheOnlyReconfigurableSetting() {
-    assertTrue(new SpiffeSslEngineFactory().reconfigurableConfigs().contains(KEY));
+    assertFalse(f.shouldBeRebuilt(Map.of(KEY, "unix:///x/agent.sock")));
+    assertTrue(f.reconfigurableConfigs().isEmpty());
   }
 
   @Test

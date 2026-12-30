@@ -118,10 +118,22 @@ class SpiffeSslEngineFactoryHandshakeTest {
     };
   }
 
+  /** A broker's factory: it takes clients and does not connect out. */
   private static SpiffeSslEngineFactory factory(X509Source source) {
+    return factory(source, null);
+  }
+
+  /** A client's factory: it trusts the broker IDs it is given. */
+  private static SpiffeSslEngineFactory factory(X509Source source, String serverIds) {
     SpiffeSslEngineFactory f = new SpiffeSslEngineFactory(configs -> source);
     // What Kafka passes by default: protocols as a list, and an empty list for cipher suites.
-    f.configure(Map.of("ssl.enabled.protocols", List.of("TLSv1.2", "TLSv1.3"), "ssl.cipher.suites", List.of()));
+    Map<String, Object> configs = new java.util.HashMap<>();
+    configs.put("ssl.enabled.protocols", List.of("TLSv1.2", "TLSv1.3"));
+    configs.put("ssl.cipher.suites", List.of());
+    if (serverIds != null) {
+      configs.put(SpiffeSslEngineFactory.SERVER_IDS_CONFIG, serverIds);
+    }
+    f.configure(configs);
     return f;
   }
 
@@ -135,7 +147,7 @@ class SpiffeSslEngineFactoryHandshakeTest {
   void clientWithATrustedSvidIsNamedByItsSpiffeId() throws Exception {
     Ca ca = new Ca("workload-ca");
     SSLEngine server = factory(source(ca.issue(BROKER_ID), ca.cert)).createServerSslEngine("broker", 9093);
-    SSLEngine client = factory(source(ca.issue(CLIENT_ID), ca.cert)).createClientSslEngine("broker", 9093, null);
+    SSLEngine client = factory(source(ca.issue(CLIENT_ID), ca.cert), BROKER_ID).createClientSslEngine("broker", 9093, null);
 
     handshake(client, server);
 
@@ -153,7 +165,7 @@ class SpiffeSslEngineFactoryHandshakeTest {
     SSLEngine server = factory(source(ours.issue(BROKER_ID), ours.cert)).createServerSslEngine("broker", 9093);
     // The client trusts the broker's CA but presents a certificate the broker does not trust.
     SSLEngine client =
-        factory(source(other.issue(CLIENT_ID), ours.cert)).createClientSslEngine("broker", 9093, null);
+        factory(source(other.issue(CLIENT_ID), ours.cert), BROKER_ID).createClientSslEngine("broker", 9093, null);
 
     assertThrows(SSLException.class, () -> handshake(client, server));
   }
@@ -176,16 +188,35 @@ class SpiffeSslEngineFactoryHandshakeTest {
     Ca other = new Ca("other-ca");
     SSLEngine server = factory(source(other.issue(BROKER_ID), other.cert)).createServerSslEngine("broker", 9093);
     SSLEngine client =
-        factory(source(ours.issue(CLIENT_ID), ours.cert)).createClientSslEngine("broker", 9093, null);
+        factory(source(ours.issue(CLIENT_ID), ours.cert), BROKER_ID).createClientSslEngine("broker", 9093, null);
 
     assertThrows(SSLException.class, () -> handshake(client, server));
+  }
+
+  @Test
+  void clientRefusesATrustedSvidThatIsNotABroker() throws Exception {
+    Ca ca = new Ca("workload-ca");
+    // Same CA, valid SVID, but not the broker's ID: an unrelated workload posing as the broker.
+    SSLEngine server =
+        factory(source(ca.issue("spiffe://corp.defakto.security/ns/other/sa/imposter"), ca.cert))
+            .createServerSslEngine("broker", 9093);
+    SSLEngine client = factory(source(ca.issue(CLIENT_ID), ca.cert), BROKER_ID).createClientSslEngine("broker", 9093, null);
+
+    assertThrows(SSLException.class, () -> handshake(client, server));
+  }
+
+  @Test
+  void withoutServerIdsTheFactoryDoesNotConnectOut() throws Exception {
+    Ca ca = new Ca("workload-ca");
+    SpiffeSslEngineFactory f = factory(source(ca.issue(BROKER_ID), ca.cert));
+    assertThrows(IllegalStateException.class, () -> f.createClientSslEngine("broker", 9093, null));
   }
 
   @Test
   void tls13IsNegotiatedByDefault() throws Exception {
     Ca ca = new Ca("workload-ca");
     SSLEngine server = factory(source(ca.issue(BROKER_ID), ca.cert)).createServerSslEngine("broker", 9093);
-    SSLEngine client = factory(source(ca.issue(CLIENT_ID), ca.cert)).createClientSslEngine("broker", 9093, null);
+    SSLEngine client = factory(source(ca.issue(CLIENT_ID), ca.cert), BROKER_ID).createClientSslEngine("broker", 9093, null);
 
     handshake(client, server);
 

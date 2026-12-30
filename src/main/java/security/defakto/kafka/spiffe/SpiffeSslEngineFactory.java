@@ -1,14 +1,15 @@
 package security.defakto.kafka.spiffe;
 
 import io.spiffe.provider.SpiffeSslContextFactory;
+import io.spiffe.spiffeid.SpiffeId;
 import io.spiffe.workloadapi.DefaultX509Source;
 import io.spiffe.workloadapi.X509Source;
 import java.io.IOException;
 import java.security.KeyStore;
 import java.time.Duration;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import javax.net.ssl.SSLContext;
@@ -30,6 +31,10 @@ import org.slf4j.LoggerFactory;
  * {@code listener.name.<name>.ssl.engine.factory.class}. The server side always requires a
  * client certificate.
  *
+ * <p>The factory is for the listener that clients connect to. When the broker itself connects out on
+ * that listener, it accepts only the SPIFFE IDs in {@code ssl.spiffe.server.ids}, comma-separated. With
+ * none set, it refuses to connect out: otherwise any workload with an SVID could pose as a broker.
+ *
  * <p>{@code ssl.spiffe.socket.path} sets the Workload API address, for example
  * {@code unix:///spirl-agent-socket/agent.sock}. When unset, the {@code SPIFFE_ENDPOINT_SOCKET}
  * environment variable is used. {@code ssl.spiffe.init.timeout.ms} (default 60000) is how long the
@@ -39,6 +44,7 @@ import org.slf4j.LoggerFactory;
 public final class SpiffeSslEngineFactory implements SslEngineFactory {
 
   static final String SOCKET_PATH_CONFIG = "ssl.spiffe.socket.path";
+  static final String SERVER_IDS_CONFIG = "ssl.spiffe.server.ids";
   static final String INIT_TIMEOUT_CONFIG = "ssl.spiffe.init.timeout.ms";
   private static final long DEFAULT_INIT_TIMEOUT_MS = 60_000;
 
@@ -47,6 +53,7 @@ public final class SpiffeSslEngineFactory implements SslEngineFactory {
   private String socketPath;
   private X509Source source;
   private SSLContext sslContext;
+  private SSLContext clientContext;
   private String[] protocols;
   private String[] cipherSuites;
   private final Function<Map<String, ?>, X509Source> sourceFactory;
@@ -90,6 +97,21 @@ public final class SpiffeSslEngineFactory implements SslEngineFactory {
                   .x509Source(source)
                   .acceptAnySpiffeId()
                   .build());
+      String serverIds = setting(configs, SERVER_IDS_CONFIG);
+      if (serverIds != null) {
+        Set<SpiffeId> ids = new HashSet<>();
+        for (String id : serverIds.split("\\s*,\\s*")) {
+          ids.add(SpiffeId.parse(id));
+        }
+        Set<SpiffeId> accepted = Set.copyOf(ids);
+        clientContext =
+            SpiffeSslContextFactory.getSslContext(
+                SpiffeSslContextFactory.SslContextOptions.builder()
+                    .sslProtocol("TLS")
+                    .x509Source(source)
+                    .acceptedSpiffeIdsSupplier(() -> accepted)
+                    .build());
+      }
     } catch (Exception e) {
       try {
         source.close();
@@ -103,7 +125,10 @@ public final class SpiffeSslEngineFactory implements SslEngineFactory {
 
   @Override
   public SSLEngine createClientSslEngine(String peerHost, int peerPort, String endpointIdentification) {
-    SSLEngine engine = sslContext.createSSLEngine(peerHost, peerPort);
+    if (clientContext == null) {
+      throw new IllegalStateException(SERVER_IDS_CONFIG + " is not set, so this listener does not connect out");
+    }
+    SSLEngine engine = clientContext.createSSLEngine(peerHost, peerPort);
     engine.setUseClientMode(true);
     apply(engine);
     return engine;
@@ -127,15 +152,19 @@ public final class SpiffeSslEngineFactory implements SslEngineFactory {
     }
   }
 
-  /** The source follows rotation by itself. Rebuild only when the socket address changes. */
+  /**
+   * Nothing is rebuilt. Kafka does not pass this class's own keys to a listener's factory when they
+   * change (it checks a fixed list), so a changed setting would look applied and not be. Restart the
+   * broker to change one.
+   */
   @Override
   public boolean shouldBeRebuilt(Map<String, Object> nextConfigs) {
-    return !Objects.equals(socketPath, setting(nextConfigs, SOCKET_PATH_CONFIG));
+    return false;
   }
 
   @Override
   public Set<String> reconfigurableConfigs() {
-    return Collections.singleton(SOCKET_PATH_CONFIG);
+    return Collections.emptySet();
   }
 
   @Override

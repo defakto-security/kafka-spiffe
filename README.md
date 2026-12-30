@@ -51,13 +51,13 @@ spec:
       kafkaContainer:
         env:
           - name: SPIFFE_ENDPOINT_SOCKET
-            value: unix:///spirl-agent-socket/agent.sock
+            value: unix:///mnt/spirl-agent-socket/agent.sock
         volumeMounts:
           - name: spirl-agent-socket
-            mountPath: /spirl-agent-socket
+            mountPath: /mnt/spirl-agent-socket
 ```
 
-Then grant access by exact SPIFFE ID, for example `kafka-acls.sh --add --allow-principal 'User:spiffe://corp.defakto.security/ns/argo/sa/sensor' --operation Read --topic events`.
+Then grant access by exact SPIFFE ID, for example `kafka-acls.sh --bootstrap-server <broker:port> --add --allow-principal 'User:spiffe://corp.defakto.security/ns/argo/sa/sensor' --operation Read --topic events`.
 
 The factory always requires a client certificate, so `ssl.client.auth` is not needed.
 
@@ -66,6 +66,9 @@ The broker certificate has a SPIFFE ID and no DNS name. A client must check the 
 ## Limits
 
 - Strimzi allows a custom principal builder only when no listener uses OAuth.
+- Kerberos (GSSAPI) listeners are not supported with this principal builder. It refuses them with a clear error.
+- The broker does not connect out on the SPIFFE listener unless `ssl.spiffe.server.ids` names the broker IDs it may trust. Strimzi's own inter-broker traffic uses other listeners.
+- A changed setting needs a broker restart. Kafka does not pass these keys to a running factory.
 - Kafka checks a certificate at the handshake only. A client that loses its SVID keeps its open connection until it ends.
 - Not yet run against a real Workload API agent or a Strimzi cluster. The tests run real TLS handshakes with a fake agent.
 
@@ -76,6 +79,7 @@ The broker certificate has a SPIFFE ID and no DNS name. A client must check the 
 | `spiffe.principal.listeners` | none | Comma-separated listener names that read a SPIFFE ID. Required. With none, nobody gets a SPIFFE principal. |
 | `SPIFFE_ENDPOINT_SOCKET` (environment) | none | Workload API address. The way to set it. |
 | `ssl.spiffe.socket.path` | `SPIFFE_ENDPOINT_SOCKET` | Same, as a listener setting. Kafka hands every listener's settings to every factory, so two listeners with different values are refused. |
+| `ssl.spiffe.server.ids` | none | Comma-separated SPIFFE IDs of brokers this broker may connect to on the listener. With none, it does not connect out. |
 | `ssl.spiffe.init.timeout.ms` | `60000` | How long the broker waits for its first certificate before it fails to start |
 | `ssl.principal.mapping.rules` | `DEFAULT` | Used only for certificates without a SPIFFE ID |
 

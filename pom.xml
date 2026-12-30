@@ -74,6 +74,12 @@
   <build>
     <finalName>kafka-spiffe</finalName>
     <plugins>
+      <!-- Pinned: the compiler plugin Maven 3.8 picks by default does not know maven.compiler.release. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.13.0</version>
+      </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
