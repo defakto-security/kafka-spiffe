@@ -27,6 +27,8 @@ spec:
     image: ghcr.io/defakto-security/kafka-spiffe:<tag>
     config:
       principal.builder.class: security.defakto.kafka.spiffe.SpiffeKafkaPrincipalBuilder
+      # Strimzi names a listener <name in upper case>-<port>.
+      spiffe.principal.listeners: SPIFFE-9093
     authorization:
       type: simple
     listeners:
@@ -38,7 +40,6 @@ spec:
           type: custom
           sasl: false
           listenerConfig:
-            ssl.client.auth: required
             ssl.engine.factory.class: security.defakto.kafka.spiffe.SpiffeSslEngineFactory
             ssl.spiffe.socket.path: unix:///spirl-agent-socket/agent.sock
     template:
@@ -56,14 +57,20 @@ spec:
 
 Then grant access by exact SPIFFE ID, for example `kafka-acls.sh --add --allow-principal 'User:spiffe://corp.defakto.security/ns/argo/sa/sensor' --operation Read --topic events`.
 
+The factory always requires a client certificate, so `ssl.client.auth` is not needed.
+
 The broker certificate has a SPIFFE ID and no DNS name. A client must check the broker by SPIFFE ID, not by host name.
 
 ## Settings
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `spiffe.principal.listeners` | none | Comma-separated listener names that read a SPIFFE ID. Required. With none, nobody gets a SPIFFE principal. |
 | `ssl.spiffe.socket.path` | `SPIFFE_ENDPOINT_SOCKET` | Workload API address |
+| `ssl.spiffe.init.timeout.ms` | `60000` | How long the broker waits for its first certificate before it fails to start |
 | `ssl.principal.mapping.rules` | `DEFAULT` | Used only for certificates without a SPIFFE ID |
+
+Only the listeners in `spiffe.principal.listeners` read a SPIFFE ID, because only they check the certificate against the SPIFFE bundle. A certificate from any other CA can carry any URI SAN.
 
 ## Build
 
@@ -72,7 +79,7 @@ mvn -B verify
 docker build -t kafka-spiffe .
 ```
 
-Pushing a `v*` tag builds and pushes `ghcr.io/defakto-security/kafka-spiffe:<tag>` for amd64 and arm64. Pin the tag in your deployment. Never move a tag.
+Pushing a `v*` tag builds and pushes `ghcr.io/defakto-security/kafka-spiffe:<tag>` for amd64 and arm64. Pin the tag in your deployment, or better the digest the workflow prints. Never move a tag.
 
 `kafka.version` in `pom.xml` is the Kafka the plugins compile against. Keep it equal to the Kafka in the base image (`STRIMZI_KAFKA_IMAGE` in the `Dockerfile`).
 

@@ -1,14 +1,16 @@
 package security.defakto.kafka.spiffe;
 
-import java.net.URI;
-import java.net.URISyntaxException;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateParsingException;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import io.spiffe.spiffeid.SpiffeId;
 import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLSession;
 import org.apache.kafka.common.Configurable;
@@ -20,6 +22,8 @@ import org.apache.kafka.common.security.auth.SslAuthenticationContext;
 import org.apache.kafka.common.security.authenticator.DefaultKafkaPrincipalBuilder;
 import org.apache.kafka.common.security.ssl.SslPrincipalMapper;
 import org.apache.kafka.common.errors.SerializationException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Names a client by the SPIFFE ID in its certificate.
@@ -32,12 +36,19 @@ import org.apache.kafka.common.errors.SerializationException;
  * <p>A certificate with more than one SPIFFE ID, or one that is not a valid SPIFFE ID, becomes
  * {@code User:ANONYMOUS}. No ACL names it, so it is denied. The SPIFFE spec allows one URI SAN
  * in an SVID.
+ *
+ * <p>This builder is set for the whole broker, but only listeners named in
+ * {@code spiffe.principal.listeners} read a SPIFFE ID. Those are the listeners that use
+ * {@link SpiffeSslEngineFactory}, which checks the certificate against the SPIFFE bundle. On any
+ * other listener the certificate comes from another CA, and its SAN proves nothing.
  */
 public final class SpiffeKafkaPrincipalBuilder
     implements KafkaPrincipalBuilder, KafkaPrincipalSerde, Configurable {
 
+  private static final Logger log = LoggerFactory.getLogger(SpiffeKafkaPrincipalBuilder.class);
   private static final String SPIFFE_SCHEME = "spiffe";
   private static final int SAN_URI = 6; // GeneralName uniformResourceIdentifier
+  static final String LISTENERS_CONFIG = "spiffe.principal.listeners";
   // These live in the broker module, which the plugins do not compile against.
   private static final String MAPPING_RULES_CONFIG = "ssl.principal.mapping.rules";
   private static final String DEFAULT_MAPPING_RULES = "DEFAULT";
@@ -45,12 +56,29 @@ public final class SpiffeKafkaPrincipalBuilder
   // Kafka's default builder: handles non-SPIFFE certificates, other listeners and (de)serialization.
   private DefaultKafkaPrincipalBuilder fallback = newFallback(DEFAULT_MAPPING_RULES);
 
+  // Upper-case names of the listeners that read a SPIFFE ID. Empty means none.
+  private Set<String> spiffeListeners = Set.of();
+
   public SpiffeKafkaPrincipalBuilder() {}
 
   @Override
   public void configure(Map<String, ?> configs) {
     Object rules = configs.get(MAPPING_RULES_CONFIG);
     fallback = newFallback(rules == null ? DEFAULT_MAPPING_RULES : rules.toString());
+
+    Set<String> names = new HashSet<>();
+    Object listeners = configs.get(LISTENERS_CONFIG);
+    if (listeners != null) {
+      for (String name : listeners.toString().split("\\s*,\\s*")) {
+        if (!name.isEmpty()) {
+          names.add(name.toUpperCase(Locale.ROOT));
+        }
+      }
+    }
+    spiffeListeners = Set.copyOf(names);
+    if (spiffeListeners.isEmpty()) {
+      log.warn("{} is not set, so no listener reads a SPIFFE ID and every client is named by its subject", LISTENERS_CONFIG);
+    }
   }
 
   private static DefaultKafkaPrincipalBuilder newFallback(String mappingRules) {
@@ -62,7 +90,11 @@ public final class SpiffeKafkaPrincipalBuilder
     if (!(context instanceof SslAuthenticationContext)) {
       return fallback.build(context);
     }
-    SSLSession session = ((SslAuthenticationContext) context).session();
+    SslAuthenticationContext ssl = (SslAuthenticationContext) context;
+    if (!spiffeListeners.contains(ssl.listenerName().toUpperCase(Locale.ROOT))) {
+      return fallback.build(context);
+    }
+    SSLSession session = ssl.session();
     List<String> ids;
     try {
       Certificate[] chain = session.getPeerCertificates();
@@ -74,12 +106,14 @@ public final class SpiffeKafkaPrincipalBuilder
       // The handshake requires a client certificate, so this should not happen.
       return fallback.build(context);
     } catch (CertificateParsingException e) {
+      log.warn("cannot read the subject alternative names of a client certificate, denying it", e);
       return KafkaPrincipal.ANONYMOUS;
     }
     if (ids.isEmpty()) {
       return fallback.build(context);
     }
     if (ids.size() > 1 || !isValidSpiffeId(ids.get(0))) {
+      log.warn("denying a client certificate with {} SPIFFE URI SANs, or one that is not a valid SPIFFE ID", ids.size());
       return KafkaPrincipal.ANONYMOUS;
     }
     return new KafkaPrincipal(KafkaPrincipal.USER_TYPE, ids.get(0));
@@ -105,29 +139,17 @@ public final class SpiffeKafkaPrincipalBuilder
   }
 
   /**
-   * A SPIFFE ID is {@code spiffe://<trust domain>/<path>} with no port, user info, query or
-   * fragment. The principal name is the ID unchanged, so only the exact lower-case form is accepted.
+   * True when the SPIFFE library accepts the ID and its canonical form is the ID as written. The
+   * principal name is the string unchanged, so an ACL can only match the exact form.
    */
   static boolean isValidSpiffeId(String id) {
-    URI uri;
     try {
-      uri = new URI(id);
-    } catch (URISyntaxException e) {
+      SpiffeId parsed = SpiffeId.parse(id);
+      // A bare trust domain is a valid SPIFFE ID but names no workload.
+      return !parsed.getPath().isEmpty() && parsed.toString().equals(id);
+    } catch (RuntimeException e) {
       return false;
     }
-    // Trust domains may hold underscores, which java.net.URI does not accept as a host, so
-    // check the authority itself.
-    String authority = uri.getRawAuthority();
-    return SPIFFE_SCHEME.equals(uri.getScheme())
-        && id.startsWith(SPIFFE_SCHEME + "://")
-        && authority != null
-        && !authority.isEmpty()
-        && authority.indexOf('@') < 0
-        && authority.indexOf(':') < 0
-        && uri.getQuery() == null
-        && uri.getFragment() == null
-        && uri.getRawPath() != null
-        && uri.getRawPath().length() > 1; // "/" alone is not a workload
   }
 
   @Override

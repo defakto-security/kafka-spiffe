@@ -5,10 +5,12 @@ import io.spiffe.workloadapi.DefaultX509Source;
 import io.spiffe.workloadapi.X509Source;
 import java.io.IOException;
 import java.security.KeyStore;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
 import org.apache.kafka.common.config.SslConfigs;
@@ -30,11 +32,15 @@ import org.slf4j.LoggerFactory;
  *
  * <p>{@code ssl.spiffe.socket.path} sets the Workload API address, for example
  * {@code unix:///spirl-agent-socket/agent.sock}. When unset, the {@code SPIFFE_ENDPOINT_SOCKET}
- * environment variable is used.
+ * environment variable is used. {@code ssl.spiffe.init.timeout.ms} (default 60000) is how long the
+ * broker waits for the first certificate before it fails to start, so a missing agent shows up as
+ * a crash and not a hang.
  */
 public final class SpiffeSslEngineFactory implements SslEngineFactory {
 
   static final String SOCKET_PATH_CONFIG = "ssl.spiffe.socket.path";
+  static final String INIT_TIMEOUT_CONFIG = "ssl.spiffe.init.timeout.ms";
+  private static final long DEFAULT_INIT_TIMEOUT_MS = 60_000;
 
   private static final Logger log = LoggerFactory.getLogger(SpiffeSslEngineFactory.class);
 
@@ -43,26 +49,49 @@ public final class SpiffeSslEngineFactory implements SslEngineFactory {
   private SSLContext sslContext;
   private String[] protocols;
   private String[] cipherSuites;
+  private final Function<Map<String, ?>, X509Source> sourceFactory;
+
+  /** Kafka creates the factory by name, so this is the one it uses. */
+  public SpiffeSslEngineFactory() {
+    this(SpiffeSslEngineFactory::workloadApiSource);
+  }
+
+  /** Lets a test supply certificates without a Workload API agent. */
+  SpiffeSslEngineFactory(Function<Map<String, ?>, X509Source> sourceFactory) {
+    this.sourceFactory = sourceFactory;
+  }
+
+  private static X509Source workloadApiSource(Map<String, ?> configs) {
+    String timeout = stringOrNull(configs.get(INIT_TIMEOUT_CONFIG));
+    try {
+      return DefaultX509Source.newSource(
+          DefaultX509Source.X509SourceOptions.builder()
+              .spiffeSocketPath(stringOrNull(configs.get(SOCKET_PATH_CONFIG)))
+              .initTimeout(Duration.ofMillis(timeout == null ? DEFAULT_INIT_TIMEOUT_MS : Long.parseLong(timeout)))
+              .build());
+    } catch (Exception e) {
+      throw new IllegalStateException("cannot start the SPIFFE Workload API source", e);
+    }
+  }
 
   @Override
   public void configure(Map<String, ?> configs) {
     socketPath = stringOrNull(configs.get(SOCKET_PATH_CONFIG));
     protocols = splitOrNull(configs.get(SslConfigs.SSL_ENABLED_PROTOCOLS_CONFIG));
     cipherSuites = splitOrNull(configs.get(SslConfigs.SSL_CIPHER_SUITES_CONFIG));
+    source = sourceFactory.apply(configs);
     try {
-      source =
-          socketPath == null
-              ? DefaultX509Source.newSource()
-              : DefaultX509Source.newSource(
-                  DefaultX509Source.X509SourceOptions.builder().spiffeSocketPath(socketPath).build());
+      // "TLS" lets the enabled-protocols setting choose the versions. java-spiffe defaults to
+      // TLSv1.2, which would refuse TLSv1.3.
       sslContext =
           SpiffeSslContextFactory.getSslContext(
               SpiffeSslContextFactory.SslContextOptions.builder()
+                  .sslProtocol("TLS")
                   .x509Source(source)
                   .acceptAnySpiffeId()
                   .build());
     } catch (Exception e) {
-      throw new IllegalStateException("cannot start the SPIFFE Workload API source", e);
+      throw new IllegalStateException("cannot build the SPIFFE TLS context", e);
     }
     log.info("SPIFFE SSL engine factory ready, socket {}", socketPath == null ? "from SPIFFE_ENDPOINT_SOCKET" : socketPath);
   }
@@ -121,7 +150,7 @@ public final class SpiffeSslEngineFactory implements SslEngineFactory {
     }
   }
 
-  private static String stringOrNull(Object value) {
+  static String stringOrNull(Object value) {
     return value == null || value.toString().isEmpty() ? null : value.toString();
   }
 

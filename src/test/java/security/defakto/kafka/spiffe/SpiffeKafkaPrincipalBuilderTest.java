@@ -12,6 +12,7 @@ import java.security.KeyPairGenerator;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
 import java.util.Date;
+import java.util.Map;
 import javax.net.ssl.SSLSession;
 import javax.security.auth.x500.X500Principal;
 import org.apache.kafka.common.security.auth.KafkaPrincipal;
@@ -30,6 +31,10 @@ class SpiffeKafkaPrincipalBuilderTest {
   private static final String ID = "spiffe://corp.defakto.security/ns/argo/sa/sensor";
 
   private final SpiffeKafkaPrincipalBuilder builder = new SpiffeKafkaPrincipalBuilder();
+
+  {
+    builder.configure(Map.of(SpiffeKafkaPrincipalBuilder.LISTENERS_CONFIG, "SSL"));
+  }
 
   private static GeneralName uri(String value) {
     return new GeneralName(GeneralName.uniformResourceIdentifier, value);
@@ -78,9 +83,14 @@ class SpiffeKafkaPrincipalBuilderTest {
   }
 
   private KafkaPrincipal build(String dn, GeneralName... sans) throws Exception {
+    return build(builder, "SSL", dn, sans);
+  }
+
+  private KafkaPrincipal build(SpiffeKafkaPrincipalBuilder b, String listener, String dn, GeneralName... sans)
+      throws Exception {
     X509Certificate cert = cert(dn, sans);
     SSLSession session = session(cert, new X500Principal(dn));
-    return builder.build(new SslAuthenticationContext(session, InetAddress.getLoopbackAddress(), "SSL"));
+    return b.build(new SslAuthenticationContext(session, InetAddress.getLoopbackAddress(), listener));
   }
 
   @Test
@@ -110,8 +120,11 @@ class SpiffeKafkaPrincipalBuilderTest {
   void malformedSpiffeIdsAreDenied() throws Exception {
     for (String bad :
         new String[] {
-          "spiffe://corp.defakto.security", // no path
-          "spiffe://corp.defakto.security/", // empty path is not a workload
+          "spiffe://corp.defakto.security", // a trust domain, not a workload
+          "spiffe://corp.defakto.security/", // trailing slash
+          "spiffe://corp.defakto.security/a//b", // empty segment
+          "spiffe://corp.defakto.security/a/../b", // dot segment
+          "spiffe://Corp.Defakto.Security/a", // upper case is not the lower-case ID
           "spiffe://corp.defakto.security:8080/a", // port
           "spiffe://user@corp.defakto.security/a", // user info
           "spiffe://corp.defakto.security/a?x=1", // query
@@ -121,6 +134,26 @@ class SpiffeKafkaPrincipalBuilderTest {
         }) {
       assertEquals(KafkaPrincipal.ANONYMOUS, build("CN=x", uri(bad)), bad);
     }
+  }
+
+  @Test
+  void spiffeIdOnAnotherListenerIsIgnored() throws Exception {
+    // A certificate from a normal TLS listener's CA can carry any SAN, so it must not become a SPIFFE principal.
+    assertEquals(new KafkaPrincipal("User", "CN=x"), build(builder, "OTHER-9094", "CN=x", uri(ID)));
+  }
+
+  @Test
+  void withoutListenersConfiguredNobodyGetsASpiffePrincipal() throws Exception {
+    assertEquals(
+        new KafkaPrincipal("User", "CN=x"),
+        build(new SpiffeKafkaPrincipalBuilder(), "SSL", "CN=x", uri(ID)));
+  }
+
+  @Test
+  void listenerNamesMatchIgnoringCase() throws Exception {
+    SpiffeKafkaPrincipalBuilder b = new SpiffeKafkaPrincipalBuilder();
+    b.configure(Map.of(SpiffeKafkaPrincipalBuilder.LISTENERS_CONFIG, "one, Spiffe-9093"));
+    assertEquals(new KafkaPrincipal("User", ID), build(b, "SPIFFE-9093", "CN=x", uri(ID)));
   }
 
   @Test

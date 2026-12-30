@@ -52,13 +52,9 @@
       <artifactId>java-spiffe-core</artifactId>
       <version>${java-spiffe.version}</version>
     </dependency>
-    <!-- Unix domain socket transport for the Workload API. -->
-    <dependency>
-      <groupId>io.grpc</groupId>
-      <artifactId>grpc-netty-shaded</artifactId>
-      <version>1.58.0</version>
-      <scope>runtime</scope>
-    </dependency>
+    <!-- java-spiffe-provider brings grpc-netty-linux, which pulls in grpc-netty-shaded at the
+         version java-spiffe was built with. That is the Workload API socket transport, for amd64
+         and arm64. Do not pin gRPC here: a second version gives a mixed runtime. -->
 
     <dependency>
       <groupId>org.junit.jupiter</groupId>
