@@ -22,3 +22,17 @@ jobs:
       - run: mvn -B verify
       - name: Build the image
         run: docker build -t kafka-spiffe:ci .
+
+  # The one required check, as in development-portal. Branch rules name this job, so jobs
+  # can be added or split above without touching them. "skipped" is never a pass here.
+  all-green:
+    needs: [test]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          TEST: ${{ needs.test.result }}
+        run: |
+          [ "$TEST" = "success" ] && exit 0
+          echo "::error::test = $TEST"
+          exit 1
