@@ -79,7 +79,7 @@ The broker certificate has a SPIFFE ID and no DNS name. A client must check the 
 | `spiffe.principal.listeners` | none | Comma-separated listener names that read a SPIFFE ID. Required. With none, nobody gets a SPIFFE principal. |
 | `SPIFFE_ENDPOINT_SOCKET` (environment) | none | Workload API address. The way to set it. |
 | `ssl.spiffe.socket.path` | `SPIFFE_ENDPOINT_SOCKET` | Same, as a listener setting. Kafka hands every listener's settings to every factory, so two listeners with different values are refused. |
-| `ssl.spiffe.server.ids` | none | Comma-separated SPIFFE IDs of brokers this broker may connect to on the listener. With none, it does not connect out. SPIFFE listeners share this setting: a listener that leaves it out inherits the IDs set on another listener, and different values on different listeners make the factory fail to start. "None" means it is unset on every SPIFFE listener. |
+| `ssl.spiffe.server.ids` | none | Comma-separated SPIFFE IDs of brokers this broker may connect to on the listener. With none, it does not connect out. SPIFFE listeners share this setting. A plain `ssl.spiffe.server.ids` wins over any listener-prefixed value, even when those differ or are missing. Without a plain value, a listener that leaves it out inherits the IDs set on another listener, and different prefixed values make the factory fail to start. "None" means it is unset in the plain form and on every SPIFFE listener. |
 | `ssl.spiffe.init.timeout.ms` | `60000` | How long the broker waits for its first certificate before it fails to start |
 | `ssl.principal.mapping.rules` | `DEFAULT` | Used only for certificates without a SPIFFE ID |
 
