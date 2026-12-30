@@ -88,6 +88,9 @@ public final class SpiffeSslEngineFactory implements SslEngineFactory {
     cipherSuites = listOrNull(configs.get(SslConfigs.SSL_CIPHER_SUITES_CONFIG));
     source = sourceFactory.apply(configs);
     try {
+      if (source.getX509Svid() == null) {
+        throw new IllegalStateException("the Workload API gave no SVID");
+      }
       // "TLS" lets the enabled-protocols setting choose the versions. java-spiffe defaults to
       // TLSv1.2, which would refuse TLSv1.3.
       sslContext =

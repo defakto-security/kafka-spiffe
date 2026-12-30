@@ -186,7 +186,9 @@ class SpiffeSslEngineFactoryHandshakeTest {
   void brokerWithAnSvidFromAnotherCaIsRefusedByTheClient() throws Exception {
     Ca ours = new Ca("workload-ca");
     Ca other = new Ca("other-ca");
-    SSLEngine server = factory(source(other.issue(BROKER_ID), other.cert)).createServerSslEngine("broker", 9093);
+    // The broker's certificate comes from the other CA, but the broker trusts our CA. So the broker
+    // accepts the client, and only the client's check of the broker certificate can refuse.
+    SSLEngine server = factory(source(other.issue(BROKER_ID), ours.cert)).createServerSslEngine("broker", 9093);
     SSLEngine client =
         factory(source(ours.issue(CLIENT_ID), ours.cert), BROKER_ID).createClientSslEngine("broker", 9093, null);
 

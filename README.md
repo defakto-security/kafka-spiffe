@@ -15,7 +15,7 @@ The factory only checks that the certificate is real. Who may do what is decided
 |---|---|
 | One valid `spiffe://` URI SAN | `User:<spiffe id>` |
 | No `spiffe://` URI SAN | Kafka's default (the subject DN). Strimzi's own certificates need this. |
-| More than one `spiffe://` URI SAN, or an invalid one | `User:ANONYMOUS`. No ACL names it, so it is denied. |
+| More than one `spiffe://` URI SAN, or an invalid one | The connection is rejected. |
 
 ## Use with Strimzi
 
